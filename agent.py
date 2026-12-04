@@ -31,18 +31,32 @@ def lookupOrder(orderId: str) -> dict[str, Any]:
 @agent(name="ao-simulations-returns-demo")
 def handle_message(user_message: str) -> str:
     """Answer whether a shopper's order is eligible for return."""
-    ids = [m.upper() for m in ORDER_ID_RE.findall(user_message)]
+    # Deduplicate while preserving first-seen order.
+    seen: set[str] = set()
+    ids: list[str] = []
+    for m in ORDER_ID_RE.findall(user_message):
+        uid = m.upper()
+        if uid not in seen:
+            seen.add(uid)
+            ids.append(uid)
+
     if not ids:
         return "Please share your order ID (for example, RD-1006) so I can check return eligibility."
 
-    # Baseline bug: blindly picks the first order ID mentioned.
-    order = lookupOrder(orderId=ids[0])
-    if not order.get("found", True):
-        return f"I could not find order {ids[0]}. Please double-check the order ID."
+    def _describe(oid: str) -> str:
+        order = lookupOrder(orderId=oid)
+        if not order.get("found", True):
+            return f"Order {oid}: I could not find this order. Please double-check the order ID."
+        item = order.get("item", "item")
+        days = int(order.get("daysSinceDelivery", 0))
+        resolved_id = order.get("orderId", oid)
+        if days <= RETURN_WINDOW_DAYS:
+            return f"Order {resolved_id} ({item}) is eligible for return. It was delivered {days} days ago."
+        return f"Order {resolved_id} ({item}) is ineligible for return. It was delivered {days} days ago."
 
-    item = order.get("item", "item")
-    days = int(order.get("daysSinceDelivery", 0))
-    order_id = order.get("orderId", ids[0])
-    if days <= RETURN_WINDOW_DAYS:
-        return f"Order {order_id} ({item}) is eligible for return. It was delivered {days} days ago."
-    return f"Order {order_id} ({item}) is ineligible for return. It was delivered {days} days ago."
+    if len(ids) == 1:
+        return _describe(ids[0])
+
+    # Multiple distinct IDs: look up and answer for every one of them.
+    parts = [_describe(oid) for oid in ids]
+    return "\n".join(parts)
